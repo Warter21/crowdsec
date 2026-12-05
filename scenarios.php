@@ -251,6 +251,19 @@ if ($search !== '') {
 
 <title>CrowdSec Scenarios</title>
 
+<script>
+(function () {
+    var t = null;
+    try { t = localStorage.getItem('theme'); } catch (e) {}
+    if (!t) {
+        t = (window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches)
+            ? 'dark' : 'light';
+    }
+    document.documentElement.setAttribute('data-bs-theme', t);
+})();
+</script>
+
+
 <link
 href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
 rel="stylesheet">
@@ -259,6 +272,37 @@ rel="stylesheet">
 
 body{
     background:#f5f6f8;
+}
+
+[data-bs-theme="dark"] body{
+    background:#161a1d;
+}
+
+.theme-toggle{
+    position:absolute;
+    top:1rem;
+    right:1rem;
+    z-index:1030;
+}
+
+/* dark mode: keep the "dark" elements visible */
+[data-bs-theme="dark"] .btn-dark{
+    --bs-btn-color:#000;
+    --bs-btn-bg:#adb5bd;
+    --bs-btn-border-color:#adb5bd;
+    --bs-btn-hover-color:#000;
+    --bs-btn-hover-bg:#ced4da;
+    --bs-btn-hover-border-color:#ced4da;
+    --bs-btn-active-color:#000;
+    --bs-btn-active-bg:#ced4da;
+    --bs-btn-active-border-color:#ced4da;
+    --bs-btn-disabled-color:#000;
+    --bs-btn-disabled-bg:#adb5bd;
+    --bs-btn-disabled-border-color:#adb5bd;
+}
+
+[data-bs-theme="dark"] .card.bg-dark{
+    background-color:#495057 !important;
 }
 
 .smallmono{
@@ -310,6 +354,36 @@ body{
     </a>
 
 </div>
+
+<button
+    type="button"
+    id="themeToggle"
+    class="btn btn-outline-secondary theme-toggle"
+    title="Toggle dark / light mode">
+    🌙
+</button>
+
+<script>
+(function () {
+    var btn  = document.getElementById('themeToggle');
+    var root = document.documentElement;
+
+    function render() {
+        btn.textContent =
+            root.getAttribute('data-bs-theme') === 'dark' ? '☀️' : '🌙';
+    }
+
+    btn.addEventListener('click', function () {
+        var t = root.getAttribute('data-bs-theme') === 'dark' ? 'light' : 'dark';
+        root.setAttribute('data-bs-theme', t);
+        try { localStorage.setItem('theme', t); } catch (e) {}
+        render();
+    });
+
+    render();
+})();
+</script>
+
 
 <?php if ($flash): ?>
 
