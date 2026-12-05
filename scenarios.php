@@ -353,6 +353,14 @@ body{
         🧩 Scenarios
     </a>
 
+    <a href="allowlists.php" class="btn btn-info">
+        ✅ Allowlists
+    </a>
+
+    <a href="bouncers.php" class="btn btn-warning">
+        🔌 Bouncers
+    </a>
+
 </div>
 
 <button

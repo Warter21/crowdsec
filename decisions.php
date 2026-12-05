@@ -3,6 +3,212 @@
 error_reporting(E_ALL);
 ini_set('display_errors', 1);
 
+session_start();
+
+if (empty($_SESSION['csrf'])) {
+    $_SESSION['csrf'] = bin2hex(random_bytes(32));
+}
+
+const IMPORT_MAX_BYTES = 5 * 1024 * 1024;
+const DURATION_RE      = '~^(\d+[smhd])+$~';
+
+/* IPv4 / IPv6 address or CIDR range */
+function isIpOrRange(string $v): bool
+{
+    if (filter_var($v, FILTER_VALIDATE_IP)) {
+        return true;
+    }
+
+    if (substr_count($v, '/') !== 1) {
+        return false;
+    }
+
+    [$ip, $prefix] = explode('/', $v);
+
+    if (!ctype_digit($prefix)) {
+        return false;
+    }
+
+    if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
+        $max = 32;
+    } elseif (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6)) {
+        $max = 128;
+    } else {
+        return false;
+    }
+
+    return (int)$prefix <= $max;
+}
+
+/* Runs a command, feeds $stdin to it. Returns [exit code, output] */
+function runWithStdin(string $cmd, string $stdin): array
+{
+    $proc = proc_open(
+        $cmd,
+        [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+        $pipes
+    );
+
+    if (!is_resource($proc)) {
+        return [1, 'Could not start the command.'];
+    }
+
+    $len = strlen($stdin);
+    $off = 0;
+
+    while ($off < $len) {
+        $n = fwrite($pipes[0], substr($stdin, $off, 65536));
+
+        if ($n === false || $n === 0) {
+            break;
+        }
+
+        $off += $n;
+    }
+
+    fclose($pipes[0]);
+
+    $out = stream_get_contents($pipes[1]);
+    $err = stream_get_contents($pipes[2]);
+
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+
+    $code = proc_close($proc);
+
+    $text = preg_replace('/\e\[[0-9;]*m/', '', trim($out . "\n" . $err));
+
+    return [$code, trim($text)];
+}
+
+/* Handles the uploaded file of the import form */
+function importDecisions(): array
+{
+    $fail = fn(string $msg) => ['success' => false, 'message' => $msg];
+
+    if (!hash_equals($_SESSION['csrf'], (string)($_POST['csrf'] ?? ''))) {
+        return $fail('Invalid request.');
+    }
+
+    $f = $_FILES['file'] ?? null;
+
+    if (
+        !$f
+        || $f['error'] !== UPLOAD_ERR_OK
+        || !is_uploaded_file($f['tmp_name'])
+    ) {
+        return $fail('Upload failed (check upload_max_filesize / post_max_size).');
+    }
+
+    if ($f['size'] <= 0 || $f['size'] > IMPORT_MAX_BYTES) {
+        return $fail('The file must be between 1 byte and 5 MB.');
+    }
+
+    $content = (string)file_get_contents($f['tmp_name']);
+
+    $format   = (string)($_POST['format'] ?? 'values');
+    $duration = trim((string)($_POST['duration'] ?? '')) ?: '24h';
+    $type     = (string)($_POST['type'] ?? 'ban');
+    $reason   = trim(preg_replace('/[\x00-\x1F\x7F]/', '', (string)($_POST['reason'] ?? '')));
+    $reason   = mb_substr($reason !== '' ? $reason : 'import', 0, 100);
+
+    if (!in_array($format, ['values', 'csv', 'json'], true)) {
+        return $fail('Unknown format.');
+    }
+
+    if (!in_array($type, ['ban', 'captcha', 'throttle'], true)) {
+        return $fail('Unknown decision type.');
+    }
+
+    if (!preg_match(DURATION_RE, $duration)) {
+        return $fail('Invalid duration (examples: 30m, 12h, 7d, 1h30m).');
+    }
+
+    $base = 'sudo cscli decisions import --input - --batch 1000'
+          . ' --duration ' . escapeshellarg($duration)
+          . ' --reason '   . escapeshellarg($reason)
+          . ' --type '     . escapeshellarg($type);
+
+    $runs    = [];   // label => [command, stdin]
+    $summary = [];
+
+    if ($format === 'values') {
+
+        // plain list: keep IPs / CIDRs, drop comments and junk lines
+        $ips     = [];
+        $ranges  = [];
+        $skipped = 0;
+
+        $content = preg_replace('/^\xEF\xBB\xBF/', '', $content);
+
+        foreach (preg_split('/\R/', $content) as $line) {
+
+            $line = trim($line);
+
+            if ($line === '' || $line[0] === '#' || $line[0] === ';') {
+                continue;
+            }
+
+            $token = preg_split('/[\s;#,]+/', $line, 2)[0];
+
+            if (!isIpOrRange($token)) {
+                $skipped++;
+                continue;
+            }
+
+            if (str_contains($token, '/')) {
+                $ranges[$token] = true;
+            } else {
+                $ips[$token] = true;
+            }
+        }
+
+        if (!$ips && !$ranges) {
+            return $fail('No valid IP or CIDR found in the file.');
+        }
+
+        $summary[] = count($ips) . ' IPs, ' . count($ranges) . ' ranges found'
+                   . ($skipped ? ', ' . $skipped . ' invalid lines skipped' : '');
+
+        if ($ips) {
+            $runs['IPs'] = [
+                $base . ' --format values --scope Ip',
+                implode("\n", array_keys($ips)) . "\n",
+            ];
+        }
+
+        if ($ranges) {
+            $runs['Ranges'] = [
+                $base . ' --format values --scope Range',
+                implode("\n", array_keys($ranges)) . "\n",
+            ];
+        }
+
+    } else {
+
+        // csv / json: passed to cscli as it is
+        $runs[strtoupper($format)] = [
+            $base . ' --format ' . $format,
+            $content,
+        ];
+    }
+
+    $ok = true;
+
+    foreach ($runs as $label => [$cmd, $stdin]) {
+
+        [$code, $out] = runWithStdin($cmd, $stdin);
+
+        $ok = $ok && $code === 0;
+
+        $summary[] = $label . ': '
+                   . ($code === 0 ? 'OK' : 'failed (exit ' . $code . ')')
+                   . ($out !== '' ? "\n" . mb_substr($out, 0, 800) : '');
+    }
+
+    return ['success' => $ok, 'message' => implode("\n", $summary)];
+}
+
 function runCmd(string $cmd): string
 {
     return trim(shell_exec($cmd . ' 2>/dev/null') ?? '');
@@ -28,56 +234,127 @@ if (isset($_GET['ajax'])) {
     exit;
 }
 
-if (isset($_GET['delete'])) {
+/* ---------------------------------------------------------
+ * Ban / Unban (POST + CSRF token only)
+ * ------------------------------------------------------- */
 
-    $id = (int)$_GET['delete'];
+function jsonOut(bool $ok, string $message = '')
+{
+    header('Content-Type: application/json');
 
-    runCmd(
-        "sudo cscli decisions delete --id {$id}"
+    echo json_encode(
+        ['success' => $ok, 'message' => $message],
+        JSON_UNESCAPED_UNICODE
     );
 
+    exit;
+}
+
+function csrfOk(): bool
+{
+    return hash_equals(
+        $_SESSION['csrf'],
+        (string)($_POST['csrf'] ?? '')
+    );
+}
+
+/* Runs a command, returns [exit code, cleaned output] */
+function execCmd(string $cmd): array
+{
+    $out  = [];
+    $code = 0;
+
+    exec($cmd . ' 2>&1', $out, $code);
+
+    return [
+        $code,
+        trim(preg_replace('/\e\[[0-9;]*m/', '', implode("\n", $out))),
+    ];
+}
+
+if (isset($_POST['unban'])) {
+
+    if (!csrfOk()) {
+        jsonOut(false, 'Invalid request.');
+    }
+
+    $id = (int)($_POST['id'] ?? 0);
+
+    if ($id <= 0) {
+        jsonOut(false, 'Invalid decision ID.');
+    }
+
+    [$code, $text] = execCmd('sudo cscli decisions delete --id ' . $id);
+
+    jsonOut(
+        $code === 0,
+        $code === 0
+            ? 'Decision ' . $id . ' removed.'
+            : 'Unban failed (exit ' . $code . ')' . ($text !== '' ? ":\n" . $text : '')
+    );
+}
+
+/* POST bigger than post_max_size arrives empty */
+if (
+    $_SERVER['REQUEST_METHOD'] === 'POST'
+    && empty($_POST)
+    && empty($_FILES)
+    && (int)($_SERVER['CONTENT_LENGTH'] ?? 0) > 0
+) {
+    header('Content-Type: application/json');
+
     echo json_encode([
-        'success' => true
+        'success' => false,
+        'message' => 'The upload is too large (check post_max_size / upload_max_filesize in php.ini).',
     ]);
+
+    exit;
+}
+
+if (isset($_POST['import'])) {
+
+    header('Content-Type: application/json');
+
+    set_time_limit(300);
+
+    echo json_encode(importDecisions(), JSON_UNESCAPED_UNICODE);
 
     exit;
 }
 
 if (isset($_POST['ban'])) {
 
-    $target   = trim($_POST['target']);
-    $reason   = trim($_POST['reason']) ?: 'manual';
-    $duration = trim($_POST['duration']) ?: '8760h';
-
-    if (filter_var($target, FILTER_VALIDATE_IP)) {
-
-        runCmd(
-            'sudo cscli decisions add --ip '
-            . escapeshellarg($target)
-            . ' --duration '
-            . escapeshellarg($duration)
-            . ' --reason '
-            . escapeshellarg($reason)
-        );
+    if (!csrfOk()) {
+        jsonOut(false, 'Invalid request.');
     }
 
-    elseif (str_contains($target, '/')) {
+    $target   = trim((string)($_POST['target'] ?? ''));
+    $reason   = trim(preg_replace('/[\x00-\x1F\x7F]/', '', (string)($_POST['reason'] ?? '')));
+    $reason   = mb_substr($reason !== '' ? $reason : 'manual', 0, 100);
+    $duration = trim((string)($_POST['duration'] ?? '')) ?: '8760h';
 
-        runCmd(
-            'sudo cscli decisions add --range '
-            . escapeshellarg($target)
-            . ' --duration '
-            . escapeshellarg($duration)
-            . ' --reason '
-            . escapeshellarg($reason)
-        );
+    if (!isIpOrRange($target)) {
+        jsonOut(false, 'Invalid value (expected an IP address or a CIDR range).');
     }
 
-    echo json_encode([
-        'success' => true
-    ]);
+    if (!preg_match(DURATION_RE, $duration)) {
+        jsonOut(false, 'Invalid duration (examples: 30m, 12h, 7d, 1h30m).');
+    }
 
-    exit;
+    [$code, $text] = execCmd(
+        'sudo cscli decisions add '
+        . (str_contains($target, '/') ? '--range ' : '--ip ')
+        . escapeshellarg($target)
+        . ' --duration ' . escapeshellarg($duration)
+        . ' --reason '   . escapeshellarg($reason)
+    );
+
+    jsonOut(
+        $code === 0,
+        $code === 0
+            ? 'Banned ' . $target . ' for ' . $duration . '.'
+            : 'Ban failed (exit ' . $code . ')' . ($text !== '' ? ":\n" . $text : '')
+    );
 }
 
 ?>
@@ -193,6 +470,14 @@ class="btn btn-primary active">
         🧩 Scenarios
     </a>
 
+    <a href="allowlists.php" class="btn btn-info">
+        ✅ Allowlists
+    </a>
+
+    <a href="bouncers.php" class="btn btn-warning">
+        🔌 Bouncers
+    </a>
+
 </div>
 
 <button
@@ -225,11 +510,11 @@ class="btn btn-primary active">
 </script>
 
 
-<div class="row mb-4">
+<div class="row mb-4 align-items-stretch">
 
-    <div class="col-md-3">
+    <div class="col-md-3 mb-3 mb-md-0">
 
-        <div class="card bg-primary text-white">
+        <div class="card bg-primary text-white h-100">
 
             <div class="card-body text-center">
 
@@ -243,6 +528,110 @@ class="btn btn-primary active">
 
     </div>
 
+    <div class="col-md-9">
+
+        <div class="card h-100">
+
+            <div class="card-header">
+                📥 Import Decisions
+            </div>
+
+            <div class="card-body">
+
+                <form id="importForm" enctype="multipart/form-data">
+
+                    <input
+                        type="hidden"
+                        name="csrf"
+                        value="<?= htmlspecialchars($_SESSION['csrf']) ?>">
+
+                    <div class="row g-2">
+
+                        <div class="col-md-5">
+
+                            <input
+                                type="file"
+                                class="form-control"
+                                name="file"
+                                accept=".txt,.list,.csv,.json,text/plain"
+                                required>
+
+                        </div>
+
+                        <div class="col-md-3">
+
+                            <select class="form-select" name="format">
+                                <option value="values">Plain list (IP / CIDR per line)</option>
+                                <option value="csv">CSV</option>
+                                <option value="json">JSON</option>
+                            </select>
+
+                        </div>
+
+                        <div class="col-md-2">
+
+                            <input
+                                class="form-control"
+                                name="duration"
+                                value="24h"
+                                placeholder="duration">
+
+                        </div>
+
+                        <div class="col-md-2">
+
+                            <select class="form-select" name="type">
+                                <option value="ban">ban</option>
+                                <option value="captcha">captcha</option>
+                                <option value="throttle">throttle</option>
+                            </select>
+
+                        </div>
+
+                        <div class="col-md-9">
+
+                            <input
+                                class="form-control"
+                                name="reason"
+                                value="import"
+                                placeholder="reason">
+
+                        </div>
+
+                        <div class="col-md-3">
+
+                            <button
+                                id="importBtn"
+                                class="btn btn-primary w-100">
+
+                                Import
+
+                            </button>
+
+                        </div>
+
+                    </div>
+
+                </form>
+
+                <div
+                    id="importResult"
+                    class="alert mt-3 mb-0 d-none"
+                    style="white-space:pre-wrap;word-break:break-word">
+                </div>
+
+            </div>
+
+        </div>
+
+    </div>
+
+</div>
+
+<div
+    id="actionResult"
+    class="alert mb-4 d-none"
+    style="white-space:pre-wrap;word-break:break-word">
 </div>
 
 <div class="card mb-4">
@@ -345,6 +734,51 @@ class="btn btn-primary active">
 
 <script>
 
+const CSRF = <?= json_encode($_SESSION['csrf']) ?>;
+
+function showAction(ok, msg)
+{
+    const box =
+        document.getElementById('actionResult');
+
+    box.className =
+        'alert mb-4 alert-' + (ok ? 'success' : 'danger');
+
+    box.textContent = msg || '';
+
+    if (ok) {
+        setTimeout(
+            () => { box.className = 'alert mb-4 d-none'; },
+            6000
+        );
+    }
+}
+
+async function postAction(formData)
+{
+    try {
+
+        const response =
+            await fetch('', { method:'POST', body:formData });
+
+        const data =
+            await response.json();
+
+        showAction(data.success, data.message);
+
+        return !!data.success;
+
+    } catch (err) {
+
+        showAction(
+            false,
+            'Request failed: unexpected server response.'
+        );
+
+        return false;
+    }
+}
+
 function esc(value)
 {
     return String(value ?? '').replace(
@@ -446,9 +880,13 @@ async function unban(id)
     if (!confirm('Unban?'))
         return;
 
-    await fetch(
-        '?delete=' + id + '&t=' + Date.now()
-    );
+    const formData = new FormData();
+
+    formData.append('unban', '1');
+    formData.append('csrf', CSRF);
+    formData.append('id', id);
+
+    await postAction(formData);
 
     setTimeout(
         loadDecisions,
@@ -472,20 +910,77 @@ document
         '1'
     );
 
-    await fetch(
-        '',
-        {
-            method:'POST',
-            body:formData
-        }
+    formData.append(
+        'csrf',
+        CSRF
     );
 
-    this.reset();
+    const ok =
+        await postAction(formData);
+
+    if (ok) {
+        this.reset();
+    }
 
     setTimeout(
         loadDecisions,
         500
     );
+});
+
+document
+.getElementById('importForm')
+.addEventListener(
+    'submit',
+    async function(e)
+{
+    e.preventDefault();
+
+    const btn  = document.getElementById('importBtn');
+    const box  = document.getElementById('importResult');
+    const form = this;
+
+    const formData = new FormData(form);
+
+    formData.append('import', '1');
+
+    const label = btn.textContent;
+
+    btn.disabled    = true;
+    btn.textContent = 'Importing…';
+
+    box.className   = 'alert alert-info mt-3 mb-0';
+    box.textContent = 'Importing, please wait…';
+
+    try {
+
+        const response =
+            await fetch('', { method:'POST', body:formData });
+
+        const data =
+            await response.json();
+
+        box.className =
+            'alert mt-3 mb-0 alert-'
+            + (data.success ? 'success' : 'danger');
+
+        box.textContent = data.message ?? '';
+
+        if (data.success) {
+            form.reset();
+        }
+
+    } catch (err) {
+
+        box.className   = 'alert alert-danger mt-3 mb-0';
+        box.textContent =
+            'Import failed: unexpected server response.';
+    }
+
+    btn.disabled    = false;
+    btn.textContent = label;
+
+    setTimeout(loadDecisions, 500);
 });
 
 loadDecisions();
