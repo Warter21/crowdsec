@@ -59,16 +59,15 @@ function countBy(array $rows, callable $keyFn): array
     return $stats;
 }
 
-function flagEmoji(string $cc): string
+function flagLabel(string $cc): string
 {
+    $safe = htmlspecialchars($cc);
+
     if (!preg_match('/^[A-Za-z]{2}$/', $cc)) {
-        return '🏳️';
+        return $safe;
     }
 
-    $cc = strtoupper($cc);
-
-    return mb_chr(0x1F1E6 + ord($cc[0]) - 65)
-         . mb_chr(0x1F1E6 + ord($cc[1]) - 65);
+    return '<span class="fi fi-' . strtolower($cc) . '"></span> ' . $safe;
 }
 
 function alertTime(array $a): int
@@ -86,7 +85,8 @@ function renderStatTable(
     string $title,
     string $header,
     array $rows,
-    bool $mono = false
+    bool $mono = false,
+    ?callable $labelFn = null
 ): void {
     ?>
     <div class="col-lg-6">
@@ -107,7 +107,9 @@ function renderStatTable(
                     <?php foreach (array_slice($rows, 0, TOP_N, true) as $label => $count): ?>
                         <tr>
                             <td class="<?= $mono ? 'smallmono' : '' ?> wrap">
-                                <?= htmlspecialchars((string)$label) ?>
+                                <?= $labelFn
+                                    ? $labelFn((string)$label)
+                                    : htmlspecialchars((string)$label) ?>
                             </td>
                             <td><?= (int)$count ?></td>
                         </tr>
@@ -142,11 +144,7 @@ $uniqueAttackers = count(
 );
 
 /* Top countries */
-$countryRaw = countBy($alerts, fn($r) => $r['source']['cn'] ?? '');
-$countryStats = [];
-foreach ($countryRaw as $cc => $cnt) {
-    $countryStats[flagEmoji((string)$cc) . ' ' . $cc] = $cnt;
-}
+$countryStats = countBy($alerts, fn($r) => $r['source']['cn'] ?? '');
 
 /* Most active ASN */
 $asnStats = countBy($alerts, function ($r) {
@@ -239,6 +237,10 @@ $maxBucket = max(1, max($buckets));
 
 <link
 href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
+rel="stylesheet">
+
+<link
+href="https://cdn.jsdelivr.net/npm/flag-icons@7.2.3/css/flag-icons.min.css"
 rel="stylesheet">
 
 <meta http-equiv="refresh" content="60">
@@ -462,7 +464,7 @@ body{
     </div>
 
     <?php
-    renderStatTable('🌍 Top Countries',        'Country',        $countryStats);
+    renderStatTable('🌍 Top Countries',        'Country',        $countryStats, false, 'flagLabel');
     renderStatTable('🏢 Most Active ASN',      'ASN',            $asnStats);
     renderStatTable('🦠 Top CVEs',             'CVE',            $cveStats, true);
     renderStatTable('🎯 Top Probing Targets (24h)', 'Path',      $probing, true);
