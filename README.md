@@ -1,0 +1,2 @@
+# crowdsec
+CrowdSec Dashboard
