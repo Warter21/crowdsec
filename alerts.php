@@ -17,7 +17,7 @@ function runCmd(string $cmd): string
 function getAlerts(): array
 {
     $json = runCmd(
-        'sudo cscli alerts list -o json'
+        'sudo cscli alerts list -l 0 -o json'
     );
 
     $data = json_decode(
