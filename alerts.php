@@ -204,7 +204,7 @@ body{
 
 <h2><?= count($rows) ?></h2>
 
-<div>Active Alerts</div>
+<div>Active Alerts 🚨</div>
 
 </div>
 
