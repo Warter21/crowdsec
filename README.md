@@ -174,7 +174,6 @@ You can drop the lines for the features you do not use (for example, leave out `
 
 ## Notes
 
-- `cscli alerts list` returns only 50 alerts by default. The Alerts page shows what `cscli` returns by default, while the dashboard requests all alerts (`-l 0`), which can be large on very busy instances.
 - Log Sources come from `cscli metrics`, which needs the Prometheus endpoint of CrowdSec to be enabled (the default). The counters reset whenever CrowdSec restarts. A source with the status `no parser` is read, but none of its lines match a parser.
 - The result of `cscli capi status` is cached for 5 minutes in `/tmp/crowdsec_dashboard_capi.json`.
 - Top Probing Targets relies on the `http_path` meta field of HTTP-based scenarios. If your alerts do not contain it, the table stays empty.
