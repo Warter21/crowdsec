@@ -76,6 +76,11 @@ unset($_SESSION['flash']);
 
 $rows = getAlerts();
 
+$manualAlerts = count(array_filter(
+    $rows,
+    fn($row) => ($row['scenario'] ?? '') === 'manual'
+));
+
 $search = trim($_GET['search'] ?? '');
 
 if ($search !== '') {
@@ -205,6 +210,10 @@ body{
 <h2><?= count($rows) ?></h2>
 
 <div>Active Alerts 🚨</div>
+
+<div class="small mt-1">
+    <?= $manualAlerts ?> manual
+</div>
 
 </div>
 

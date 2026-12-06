@@ -306,6 +306,13 @@ unset($_SESSION['flash']);
 $sim       = $type === 'scenarios' ? readSimulation() : null;
 $installed = getHubItems($type);
 $allHub    = getHubItems($type, true);
+$localItems = count(array_filter(
+    $installed,
+    fn($s) => str_starts_with(
+        (string)($s['name'] ?? ''),
+        'local/'
+    )
+));
 
 $installedNames = array_column($installed, 'name');
 
@@ -493,6 +500,10 @@ body{
 
                 <div>Active <?= h($typeLabel) ?> <?= h($typeIcon) ?></div>
 
+                <div class="small mt-1">
+                    <?= $localItems ?> local
+                </div>
+
                 <?php if ($updates > 0): ?>
                     <div class="small mt-1">
                         ⬆ <?= $updates ?> update available
@@ -520,13 +531,7 @@ body{
             'btn btn-primary px-4 w-100',
             'Upgrade all installed hub items?'
         );
-        ?>
 
-    </div>
-
-    <div class="col-auto d-flex flex-column gap-2 fill-col">
-
-        <?php
         actionForm(
             'reload',
             '♻ Reload CrowdSec',

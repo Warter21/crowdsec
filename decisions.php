@@ -529,6 +529,8 @@ body{
 
                 <div>Active Decisions 🛡</div>
 
+                <div class="small mt-1" id="manualCount">0 manual</div>
+
             </div>
 
         </div>
@@ -813,11 +815,17 @@ async function loadDecisions()
     // már nincs aktív decisionjük (decisions: []), kimaradnak.
     const rows = [];
 
+    let manualCount = 0;
+
     (Array.isArray(data) ? data : []).forEach(alert => {
 
         (alert.decisions ?? []).forEach(decision => {
 
             rows.push({ alert, decision });
+
+            if ((decision.origin ?? '').toLowerCase() === 'cscli') {
+                manualCount++;
+            }
 
         });
 
@@ -826,6 +834,10 @@ async function loadDecisions()
     document.getElementById(
         'decisionCount'
     ).innerText = rows.length;
+
+    document.getElementById(
+        'manualCount'
+    ).innerText = manualCount + ' manual';
 
     let html = '';
 
