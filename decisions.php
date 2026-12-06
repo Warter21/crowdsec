@@ -527,7 +527,7 @@ body{
 
                 <h2 id="decisionCount">0</h2>
 
-                <div>Active Decisions</div>
+                <div>Active Decisions 🛡</div>
 
             </div>
 
