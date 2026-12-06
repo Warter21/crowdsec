@@ -491,7 +491,7 @@ body{
 
                 <h2><?= count($installed) ?></h2>
 
-                <div>Active <?= h($typeLabel) ?></div>
+                <div>Active <?= h($typeLabel) ?> <?= h($typeIcon) ?></div>
 
                 <?php if ($updates > 0): ?>
                     <div class="small mt-1">
