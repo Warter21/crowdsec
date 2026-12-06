@@ -12,6 +12,9 @@ if (empty($_SESSION['csrf'])) {
 const IMPORT_MAX_BYTES = 5 * 1024 * 1024;
 const DURATION_RE      = '~^(\d+[smhd])+$~';
 
+/* "Allow" button: allowlist that receives the IP / range */
+const ALLOW_LIST       = 'dashboard';
+
 /* IPv4 / IPv6 address or CIDR range */
 function isIpOrRange(string $v): bool
 {
@@ -294,6 +297,70 @@ if (isset($_POST['unban'])) {
     );
 }
 
+/* Allow: add the IP / range to the allowlist, then remove the decision */
+if (isset($_POST['allow'])) {
+
+    if (!csrfOk()) {
+        jsonOut(false, 'Invalid request.');
+    }
+
+    $id    = (int)($_POST['id'] ?? 0);
+    $value = trim((string)($_POST['value'] ?? ''));
+
+    if ($id <= 0 || !isIpOrRange($value)) {
+        jsonOut(false, 'Invalid decision (only IPs and ranges can be allowed).');
+    }
+
+    // create the allowlist when it does not exist yet
+    $lists = json_decode(runCmd('sudo cscli allowlists list -o json'), true);
+
+    if (is_array($lists) && isset($lists['allowlists'])) {
+        $lists = $lists['allowlists'];
+    }
+
+    $names = [];
+
+    foreach ((array)$lists as $key => $l) {
+        if (is_array($l) && isset($l['name'])) {
+            $names[] = $l['name'];
+        } elseif (is_string($key)) {
+            $names[] = $key;
+        }
+    }
+
+    if (!in_array(ALLOW_LIST, $names, true)) {
+        execCmd(
+            'sudo cscli allowlists create ' . escapeshellarg(ALLOW_LIST)
+            . ' -d ' . escapeshellarg('Added from the dashboard')
+        );
+    }
+
+    [$code, $text] = execCmd(
+        'sudo cscli allowlists add ' . escapeshellarg(ALLOW_LIST)
+        . ' ' . escapeshellarg($value)
+        . ' -d ' . escapeshellarg('Allowed from the Decisions page')
+    );
+
+    $already = stripos($text, 'already') !== false || stripos($text, 'exist') !== false;
+
+    if ($code !== 0 && !$already) {
+        jsonOut(
+            false,
+            'Allow failed (exit ' . $code . ')' . ($text !== '' ? ":\n" . $text : '')
+        );
+    }
+
+    [$code, $text] = execCmd('sudo cscli decisions delete --id ' . $id);
+
+    jsonOut(
+        $code === 0,
+        $code === 0
+            ? $value . ' added to the "' . ALLOW_LIST . '" allowlist, decision ' . $id . ' removed.'
+            : 'Allowlisted, but removing the decision failed (exit ' . $code . ')'
+                . ($text !== '' ? ":\n" . $text : '')
+    );
+}
+
 /* POST bigger than post_max_size arrives empty */
 if (
     $_SERVER['REQUEST_METHOD'] === 'POST'
@@ -375,6 +442,10 @@ if (isset($_POST['ban'])) {
             ? 'dark' : 'light';
     }
     document.documentElement.setAttribute('data-bs-theme', t);
+
+    var sb = null;
+    try { sb = localStorage.getItem('sidebar'); } catch (e) {}
+    document.documentElement.setAttribute('data-sidebar', sb === 'collapsed' ? 'collapsed' : 'expanded');
 })();
 </script>
 
@@ -382,6 +453,12 @@ if (isset($_POST['ban'])) {
 <link
 href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
 rel="stylesheet">
+
+<link
+href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css"
+rel="stylesheet">
+
+<link href="nav.css" rel="stylesheet">
 
 <style>
 
@@ -391,13 +468,6 @@ body{
 
 [data-bs-theme="dark"] body{
     background:#161a1d;
-}
-
-.theme-toggle{
-    position:absolute;
-    top:1rem;
-    right:1rem;
-    z-index:1030;
 }
 
 /* dark mode: keep the "dark" elements visible */
@@ -420,6 +490,10 @@ body{
     background-color:#495057 !important;
 }
 
+.btn-group{
+    flex-wrap:wrap;
+}
+
 .smallmono{
     font-family:monospace;
 }
@@ -436,78 +510,11 @@ body{
 
 <div class="container-fluid py-4">
 
+<?php require __DIR__ . '/nav.php'; renderSidebar('decisions'); ?>
+
 <h1 class="mb-4">
-🛡 CrowdSec Decisions
+<?= pageIcon('decisions') ?>CrowdSec Decisions
 </h1>
-
-<div class="btn-group mb-4">
-
-<a
-href="index.php"
-class="btn btn-dark">
-
-📊 Dashboard
-
-</a>
-
-<a
-href="alerts.php"
-class="btn btn-danger">
-
-🚨 Alerts
-
-</a>
-
-<a
-href="decisions.php"
-class="btn btn-primary active">
-
-🛡 Decisions
-
-</a>
-
-    <a href="scenarios.php" class="btn btn-success">
-        🧩 Scenarios
-    </a>
-
-    <a href="allowlists.php" class="btn btn-info">
-        ✅ Allowlists
-    </a>
-
-    <a href="bouncers.php" class="btn btn-warning">
-        🔌 Bouncers
-    </a>
-
-</div>
-
-<button
-    type="button"
-    id="themeToggle"
-    class="btn btn-outline-secondary theme-toggle"
-    title="Toggle dark / light mode">
-    🌙
-</button>
-
-<script>
-(function () {
-    var btn  = document.getElementById('themeToggle');
-    var root = document.documentElement;
-
-    function render() {
-        btn.textContent =
-            root.getAttribute('data-bs-theme') === 'dark' ? '☀️' : '🌙';
-    }
-
-    btn.addEventListener('click', function () {
-        var t = root.getAttribute('data-bs-theme') === 'dark' ? 'light' : 'dark';
-        root.setAttribute('data-bs-theme', t);
-        try { localStorage.setItem('theme', t); } catch (e) {}
-        render();
-    });
-
-    render();
-})();
-</script>
 
 
 <div class="row mb-4 align-items-stretch">
@@ -516,7 +523,7 @@ class="btn btn-primary active">
 
         <div class="card bg-primary text-white h-100">
 
-            <div class="card-body text-center">
+            <div class="card-body text-center d-flex flex-column justify-content-center">
 
                 <h2 id="decisionCount">0</h2>
 
@@ -735,6 +742,7 @@ class="btn btn-primary active">
 <script>
 
 const CSRF = <?= json_encode($_SESSION['csrf']) ?>;
+const ALLOW_LIST = <?= json_encode(ALLOW_LIST) ?>;
 
 function showAction(ok, msg)
 {
@@ -823,6 +831,16 @@ async function loadDecisions()
 
     rows.forEach(({ alert, decision }) => {
 
+        const value =
+            decision.value ?? alert.source?.value ?? '';
+
+        const scope =
+            String(decision.scope ?? alert.source?.scope ?? '')
+                .toLowerCase();
+
+        const canAllow =
+            scope === 'ip' || scope === 'range';
+
         html += `
         <tr>
 
@@ -857,13 +875,29 @@ async function loadDecisions()
 
             <td>
 
-                <button
-                    class="btn btn-success btn-sm"
-                    onclick="unban(${Number(decision.id)})">
+                <div class="d-flex gap-1">
 
-                    Unban
+                    <button
+                        class="btn btn-success btn-sm"
+                        onclick="unban(${Number(decision.id)})">
 
-                </button>
+                        Unban
+
+                    </button>
+
+                    <button
+                        class="btn btn-outline-primary btn-sm"
+                        data-id="${Number(decision.id)}"
+                        data-value="${esc(value)}"
+                        title="Remove the decision and allowlist this address"
+                        ${canAllow ? '' : 'disabled'}
+                        onclick="allowIp(this)">
+
+                        Allow
+
+                    </button>
+
+                </div>
 
             </td>
 
@@ -873,6 +907,30 @@ async function loadDecisions()
     document.getElementById(
         'decisionTable'
     ).innerHTML = html;
+}
+
+async function allowIp(btn)
+{
+    const value = btn.dataset.value;
+
+    if (!confirm(
+        'Allow ' + value + '?\n\n'
+        + 'The decision is removed and the address is added to the "'
+        + ALLOW_LIST
+        + '" allowlist, so CrowdSec will not ban it again.'
+    ))
+        return;
+
+    const formData = new FormData();
+
+    formData.append('allow', '1');
+    formData.append('csrf', CSRF);
+    formData.append('id', btn.dataset.id);
+    formData.append('value', value);
+
+    await postAction(formData);
+
+    setTimeout(loadDecisions, 500);
 }
 
 async function unban(id)

@@ -314,12 +314,22 @@ $badges = [
             ? 'dark' : 'light';
     }
     document.documentElement.setAttribute('data-bs-theme', t);
+
+    var sb = null;
+    try { sb = localStorage.getItem('sidebar'); } catch (e) {}
+    document.documentElement.setAttribute('data-sidebar', sb === 'collapsed' ? 'collapsed' : 'expanded');
 })();
 </script>
 
 <link
 href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
 rel="stylesheet">
+
+<link
+href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css"
+rel="stylesheet">
+
+<link href="nav.css" rel="stylesheet">
 
 <style>
 
@@ -329,13 +339,6 @@ body{
 
 [data-bs-theme="dark"] body{
     background:#161a1d;
-}
-
-.theme-toggle{
-    position:absolute;
-    top:1rem;
-    right:1rem;
-    z-index:1030;
 }
 
 /* dark mode: keep the "dark" elements visible */
@@ -358,6 +361,10 @@ body{
     background-color:#495057 !important;
 }
 
+.btn-group{
+    flex-wrap:wrap;
+}
+
 .smallmono{
     font-family:monospace;
 }
@@ -376,66 +383,12 @@ body{
 
 <div class="container-fluid py-4">
 
+<?php require __DIR__ . '/nav.php'; renderSidebar('bouncers'); ?>
+
 <h1 class="mb-4">
-🔌 CrowdSec Bouncers
+<?= pageIcon('bouncers') ?>CrowdSec Bouncers
 </h1>
 
-<div class="btn-group mb-4">
-
-    <a href="index.php" class="btn btn-dark">
-        📊 Dashboard
-    </a>
-
-    <a href="alerts.php" class="btn btn-danger">
-        🚨 Alerts
-    </a>
-
-    <a href="decisions.php" class="btn btn-primary">
-        🛡 Decisions
-    </a>
-
-    <a href="scenarios.php" class="btn btn-success">
-        🧩 Scenarios
-    </a>
-
-    <a href="allowlists.php" class="btn btn-info">
-        ✅ Allowlists
-    </a>
-
-    <a href="bouncers.php" class="btn btn-warning active">
-        🔌 Bouncers
-    </a>
-
-</div>
-
-<button
-    type="button"
-    id="themeToggle"
-    class="btn btn-outline-secondary theme-toggle"
-    title="Toggle dark / light mode">
-    🌙
-</button>
-
-<script>
-(function () {
-    var btn  = document.getElementById('themeToggle');
-    var root = document.documentElement;
-
-    function render() {
-        btn.textContent =
-            root.getAttribute('data-bs-theme') === 'dark' ? '☀️' : '🌙';
-    }
-
-    btn.addEventListener('click', function () {
-        var t = root.getAttribute('data-bs-theme') === 'dark' ? 'light' : 'dark';
-        root.setAttribute('data-bs-theme', t);
-        try { localStorage.setItem('theme', t); } catch (e) {}
-        render();
-    });
-
-    render();
-})();
-</script>
 
 <?php if ($flash): ?>
 
@@ -451,7 +404,7 @@ body{
 
         <div class="card <?= $cardClass ?> h-100">
 
-            <div class="card-body text-center">
+            <div class="card-body text-center d-flex flex-column justify-content-center">
 
                 <h2><?= count($bouncers) ?></h2>
 

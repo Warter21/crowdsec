@@ -1,0 +1,147 @@
+/* Shared sidebar layout (used by every page together with nav.php) */
+
+:root{
+    --sb-w:224px;
+    --sb-w-collapsed:64px;
+}
+
+html[data-sidebar="collapsed"]{
+    --sb-w:var(--sb-w-collapsed);
+}
+
+.app-sidebar{
+    position:fixed;
+    top:0;
+    left:0;
+    bottom:0;
+    width:var(--sb-w);
+    z-index:1040;
+    display:flex;
+    flex-direction:column;
+    background:var(--bs-body-bg);
+    border-right:1px solid var(--bs-border-color);
+    transition:width .15s ease;
+    overflow:hidden;
+}
+
+/* page content sits next to the fixed sidebar */
+.container-fluid{
+    margin-left:var(--sb-w);
+    width:auto;
+    transition:margin-left .15s ease;
+}
+
+.sb-brand{
+    display:flex;
+    align-items:center;
+    gap:.75rem;
+    padding:1rem 1.2rem;
+    font-weight:600;
+    font-size:1.05rem;
+    white-space:nowrap;
+}
+
+.sb-brand i{
+    font-size:1.4rem;
+    color:var(--bs-primary);
+}
+
+.sb-nav{
+    display:flex;
+    flex-direction:column;
+    gap:2px;
+    padding:.25rem .6rem;
+    flex:1;
+    overflow-y:auto;
+}
+
+.sb-foot{
+    display:flex;
+    flex-direction:column;
+    gap:2px;
+    padding:.5rem .6rem 1rem;
+    border-top:1px solid var(--bs-border-color);
+}
+
+.sb-item{
+    position:relative;
+    display:flex;
+    align-items:center;
+    gap:.8rem;
+    width:100%;
+    padding:.55rem .75rem;
+    border:0;
+    border-radius:.5rem;
+    background:none;
+    color:var(--bs-secondary-color);
+    text-align:left;
+    text-decoration:none;
+    font-size:.95rem;
+    white-space:nowrap;
+    cursor:pointer;
+}
+
+.sb-item i{
+    flex:0 0 1.4rem;
+    width:1.4rem;
+    text-align:center;
+    font-size:1.15rem;
+}
+
+.sb-item:hover{
+    background:var(--bs-tertiary-bg);
+    color:var(--bs-body-color);
+}
+
+.sb-item.active{
+    background:var(--bs-tertiary-bg);
+    color:var(--bs-body-color);
+    font-weight:500;
+}
+
+.sb-item.active::before{
+    content:"";
+    position:absolute;
+    left:-.6rem;
+    top:.45rem;
+    bottom:.45rem;
+    width:3px;
+    border-radius:0 3px 3px 0;
+    background:var(--bs-primary);
+}
+
+/* collapsed: icons only */
+html[data-sidebar="collapsed"] .sb-label{
+    display:none;
+}
+
+html[data-sidebar="collapsed"] .sb-item,
+html[data-sidebar="collapsed"] .sb-brand{
+    justify-content:center;
+    padding-left:0;
+    padding-right:0;
+}
+
+/* narrow screens: always the icon rail */
+@media (max-width: 767.98px){
+
+    :root,
+    html[data-sidebar]{
+        --sb-w:var(--sb-w-collapsed);
+    }
+
+    .sb-label{
+        display:none;
+    }
+
+    .sb-item,
+    .sb-brand{
+        justify-content:center;
+        padding-left:0;
+        padding-right:0;
+    }
+
+    #sbToggle{
+        display:none;
+    }
+}
