@@ -243,6 +243,9 @@ function renderStatTable(
 $alerts    = getAlerts();
 $decisions = getDecisions();
 $recent    = getRecentAlerts();
+$crowdsecVersion = runCmd(
+    "cscli version | grep '^version:' | awk '{print \$2}' | cut -d'-' -f1"
+);
 
 /* Scenarios */
 $scenarioStats = countBy($alerts, fn($r) => $r['scenario'] ?? 'unknown');
@@ -533,10 +536,18 @@ body{
 
 <?php require __DIR__ . '/nav.php'; renderSidebar('dashboard'); ?>
 
-<h1 class="mb-4">
-<?= pageIcon('dashboard') ?>CrowdSec Dashboard
-</h1>
+<div class="d-flex justify-content-between align-items-center mb-4">
 
+    <h1 class="mb-0">
+        <?= pageIcon('dashboard') ?>
+        CrowdSec Dashboard
+    </h1>
+
+    <span class="badge bg-secondary fs-6">
+        <?= htmlspecialchars($crowdsecVersion) ?>
+    </span>
+
+</div>
 
 <!-- ======================= STAT CARDS ======================= -->
 <div class="stat-row">
